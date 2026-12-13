@@ -1763,10 +1763,11 @@
           el.hidden = true;
         }
         /* Anotar o pedido na planilha — é o que libera o pagamento.
-           A página não consegue ler a resposta do Google (no-cors):
-           se o envio resolve, mostra o "Pedido Anotado com Sucesso";
-           se falha por rede, avisa pra tentar de novo e o pagamento
-           continua bloqueado. */
+           O pagamento SÓ libera depois que o script da planilha
+           confirma a gravação respondendo {ok:true} (resposta legível
+           via CORS). Sem confirmação — erro, resposta negativa ou
+           timeout — o pagamento continua bloqueado e a pessoa tenta
+           de novo com o mesmo código de pedido. */
         document.getElementById("noteOrderBtn").addEventListener("click", function(){
           if(state.noting || notedCurrent()) return;
           hideNoteError();
@@ -1816,16 +1817,23 @@
           renderSummary(); renderFreightResult();
           var controller = window.AbortController ? new AbortController() : null;
           var timer = controller
-            ? setTimeout(function(){ controller.abort(); }, 20000)
+            ? setTimeout(function(){ controller.abort(); }, 45000)
             : null;
           var options = {
             method: "POST",
-            mode: "no-cors",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(payload)
           };
           if(controller) options.signal = controller.signal;
-          fetch(SHEET_URL, options).then(function(){
+          fetch(SHEET_URL, options).then(function(resp){
+            if(!resp.ok) throw new Error("http " + resp.status);
+            return resp.json();
+          }).then(function(data){
+            /* Só libera com confirmação de gravação da planilha.
+               Se o script devolver o código, ele tem que bater. */
+            if(!data || data.ok !== true) throw new Error("sem confirmacao");
+            if(data.codigo && data.codigo !== payload.codigo)
+              throw new Error("codigo divergente");
             if(timer) clearTimeout(timer);
             state.noting = false;
             state.orderNoted = true;
@@ -1841,10 +1849,12 @@
             if(timer) clearTimeout(timer);
             state.noting = false;
             renderSummary(); renderFreightResult();
-            showNoteError("<strong>Não consegui anotar seu pedido agora.</strong> " +
-              "Confere sua internet e aperta “Anotar meu pedido” de novo. " +
-              "O pagamento continua bloqueado até o pedido estar anotado — " +
-              "se não funcionar mesmo tentando de novo, usa a opção “Enviar pelo Gmail” aqui embaixo que a gente recebe seus dados do mesmo jeito.");
+            showNoteError("<strong>Não consegui confirmar que seu pedido foi anotado.</strong> " +
+              "Pra não correr o risco de você pagar sem a gente ter seu endereço, " +
+              "o pagamento continua bloqueado. Confere sua internet e aperta " +
+              "“Anotar meu pedido” de novo — vai com o mesmo código " +
+              "<strong>" + state.orderCode + "</strong>. " +
+              "Se não funcionar mesmo tentando de novo, usa a opção “Enviar pelo Gmail” aqui embaixo que a gente recebe seus dados do mesmo jeito.");
             document.getElementById("noteError")
               .scrollIntoView({behavior:"smooth", block:"center"});
           });
